@@ -1,0 +1,227 @@
+---
+title: "STAT 345 Midterm Project"
+font: 12pt
+date: ""
+output:
+  html_document: default
+  word_document: default
+  pdf_document: default
+---
+
+> "Our offense is like the Pythagorean Theorem. There is no answer!", _Shaquille O'Neal_
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE}
+library(tidyverse)
+library(ggplot2)
+#install.packages("ggforce")
+library(ggforce)
+#install.packages("hoopR")
+library(hoopR)
+library(gridExtra)
+```
+
+
+
+```{r, echo=FALSE, warning=FALSE,message=FALSE}
+library(hoopR)
+library(dplyr)
+library(purrr)
+library(tibble)
+
+# Seasons I want
+years <- 2004:2024
+
+# I define a new function named safe_shots.It takes two inputs: team_id and season.
+safe_shots <- function(team_id, season) {
+  res <- nba_shotchartdetail(          #This line calls the NBA Stats API through hoopR. 
+    team_id = team_id,    #Return shots for this team
+    player_id = 0,        #Include all players
+    season = season       #Do it for this season
+  )
+
+  if (is.null(res$Shot_Chart_Detail)) {       
+    return(tibble())
+  }   #It checks whether the API returned no shot data for that team and season. If the API returned nothing, it stops the function early and returns an empty tibble instead of crashing the code.
+
+
+  return(res$Shot_Chart_Detail)
+}   #This line returns the actual shot‑chart data for all teams so I can later break it down to just the Bucks. 
+
+#For each year in the vector years, run this and put the results into one big tibble.
+bucks_shots <- map_df(years, function(y) {
+  season_string <- paste0(y - 1, "-", substr(y, 3, 4)) #Converts the years into proper format so it matches the data.
+
+  safe_shots(1610612749, season_string) %>% #Pull all Milwaukee Bucks shots.
+    mutate(season = season_string)  #Adds a column named seasons with the newly formatted season strings.
+})
+bucks_shots <- bucks_shots %>%
+  mutate(
+    LOC_X = as.numeric(LOC_X),
+    LOC_Y = as.numeric(LOC_Y)
+  )  #Converts the shot location data in the data set into numeric so I can manipulate it and add shifts and scales to fit the coordinate system.
+
+  bucks_shots <- bucks_shots %>%
+  mutate(
+    x_ft = LOC_X / 12,
+    y_ft = LOC_Y / 12
+  )  #Converts the shot locations into feet from inches to match my court object that I make later.
+
+
+shift_x <- -25
+left_sideline  <- min(bucks_shots$x_ft, na.rm = TRUE) + 25 + shift_x
+right_sideline <- max(bucks_shots$x_ft, na.rm = TRUE) + 25 + shift_x
+scale_x <- (right_sideline - left_sideline) / 50
+shift_y <- -4.167
+corner_left  <- left_sideline + 3  * scale_x
+corner_right <- left_sideline + 47 * scale_x
+hoop_x <- left_sideline + 25 * scale_x
+#All of this is used to help my court drawing and the shot chart data work together and match.  The API system they use for shot locations is slightly different than the actual court, so this is needed to make the court the same as the shots.
+
+#This creates the court for the shot charts, (AI and Google helped with this).
+court_layers <- list(
+  # Outer Boundary
+  geom_segment(x = left_sideline, y = 0 + shift_y,
+                   xend = left_sideline, yend = 47 + shift_y,
+               colour = "#00471B", linewidth = 1.2),
+  geom_segment(x = left_sideline, y = 47 + shift_y,
+                   xend = right_sideline, yend = 47 + shift_y,
+               colour = "#00471B", linewidth = 1.2),
+  geom_segment(x = right_sideline, y = 47 + shift_y,
+                   xend = right_sideline, yend = 0 + shift_y,
+               colour = "#00471B", linewidth = 1.2),
+  geom_segment(x = right_sideline, y = 0 + shift_y,
+                   xend = left_sideline, yend = 0 + shift_y,
+               colour = "#00471B", linewidth = 1.2),
+
+  # Key
+  geom_segment(x = hoop_x - 8*scale_x, y = 0.175 + shift_y,
+                   xend = hoop_x - 8*scale_x, yend = 19 + shift_y,
+               colour = "#00471B", linewidth = 1.1),
+  geom_segment(x = hoop_x + 8*scale_x, y = 0.175 + shift_y,
+                   xend = hoop_x + 8*scale_x, yend = 19 + shift_y,
+               colour = "#00471B", linewidth = 1.1),
+  geom_segment(x = hoop_x - 8*scale_x, y = 19 + shift_y,
+                   xend = hoop_x + 8*scale_x, yend = 19 + shift_y,
+               colour = "#00471B", linewidth = 1.1),
+  geom_curve(x = hoop_x + 6*scale_x, y = 19 + shift_y,
+                 xend = hoop_x - 6*scale_x, yend = 19 + shift_y,
+             colour = "#00471B", linewidth = 1.2,
+             curvature = 0.80),
+
+  # Three-point line
+  geom_segment(x = corner_left, y = 0 + shift_y,
+                   xend = corner_left, yend = 14 + shift_y,
+               colour = "#00471B", linewidth = 1.1),
+  geom_segment(x = corner_right, y = 0 + shift_y,
+                   xend = corner_right, yend = 14 + shift_y,
+               colour = "#00471B", linewidth = 1.1),
+  geom_curve(x = corner_left, y = 14 + shift_y,
+                 xend = corner_right, yend = 14 + shift_y,
+             colour = "#00471B", linewidth = 1.1,
+             curvature = -0.6),
+
+  # Backboard
+  geom_segment(x = hoop_x - 3*scale_x, y = 4 + shift_y,
+                   xend = hoop_x + 3*scale_x, yend = 4 + shift_y,
+               colour = "black", linewidth = 1.5),
+
+  # Rim
+  geom_point(x = hoop_x, y = 4.5 + shift_y,
+             colour = "orange", size = 8),
+  geom_point(x = hoop_x, y = 4.5 + shift_y,
+             colour = "#F5DEB3", size = 5.5)
+)
+
+plots_by_season <- bucks_shots %>%    
+  split(.$season) %>%  #Splits the big data set of all the shots into individual seasons.
+  lapply(function(df) {  #Takes each season’s data set and builds a ggplot shot chart for that season.(AI helped with this).
+    ggplot(df, aes(x = x_ft, y = y_ft)) + # Tells it to plot based on the x and y coordinates of each shot attempt.
+      geom_point(aes(color = SHOT_MADE_FLAG), alpha = 0.5, size = 1) + # Actually puts dots where the data is and says that the color of each dot is determined by if it was made or not.
+      court_layers + # Adds in the court drawing from earlier.
+      scale_color_manual(values = c("0" = "red", "1" = "green"),
+                         labels = c("0" = "Miss", "1" = "Make")) + 
+      # Sets the color for make and miss and adds labels to the colors in the key.
+      coord_fixed(xlim = c(-25, 25), ylim = c(-4.167, 47)) + # This makes sure every graph uses the same dimensions and none of them get warped.
+      theme_minimal() +
+      labs(
+        title = paste("Milwaukee Bucks Shot Chart —", unique(df$season)),
+        color = "Result",
+        x = "Baseline (ft)",
+        y = "Sideline (ft)"
+      ) #Names the axis, and the title of the graph is able to change by year.
+  })
+
+
+
+
+```
+## Graphs {.tabset}
+
+```{r, results='asis', echo=FALSE, message=FALSE, warning=FALSE}
+for (i in seq_along(plots_by_season)) {
+  cat("### ", names(plots_by_season)[i], "\n")
+  print(plots_by_season[[i]])
+  cat("\n\n")
+}  #This prints the graph for each year and creates a tab for it in the HTML(Google/AI help)
+```
+
+
+
+## Analysis
+*The majority of shots each season come from within the paint.
+
+*The efficiency of the players varies by region on the court.
+
+*As time has gone on, the number of mid-range shots decreased, while three pointers increased.
+
+*The corner three and restricted area have become a priority.
+
+*The three point efficiency hasn't changed much even with the increase in attempts.
+
+  *Even with the major changes in the game of basketball over the 20 years of these shot charts, the most dense area on the court is in the paint.  As we can see by the number of the green dots (made shots) compared to the number of red dots (missed shots), the paint is a very efficient zone and gives players the best value for each shot.  
+    
+  *As previously stated the paint is the most efficient zone on the court.  We can see that compared to the mid-range shot and three pointers.  Mid‑range efficiency is lower, with several cold clusters indicating contested or off‑dribble attempts.  Three pointer efficiency varies by location, which I'll explain later, but the lower efficiency is okay because of the extra point gained.  
+    
+  *Building off the previous point, the  mid-range shot has almost gone completely extinct in recent years compared to what it was in the 2000's.  We can see that every year since the mid 2010's has seen less and less mid-range shot attempts.  I like to think of this as the Stephen Curry effect, but it's also attributed to the increased use of analytics.  In the 2000's and early 2010's three pointers weren't seen as nearly as effective as other shots because players weren't as good at making them and only a few guys on the team were really allowed to take them.  Now that teams use analytics, they've realized that three-pointers are extremely effective because of the expected value of shooting them.
+    
+  *The corner three has become a priority for teams, as well as the restricted zone in the paint.  The restricted zone has always been a important for teams, but the volume in the region has increased throughout the years because of the efficiency of the shot.  I brought up before that some three point zones are more efficient than others.  The corner three is the most efficient zone behind the three point line, mainly due to it being the shortest three point spot on the court.  Another reason is because players who are on the court to just shoot threes often "camp" in the corners, and because of the analytics showing how important threes and the corner three is, teams stick their best shooters in the corner.
+    
+  *With the three pointer becoming more and more important to teams, surprisingly the percentage of made threes hasn't increased much.  Looking at the graphs it seems that the proportion of made shots has increased slightly across the 20 years, but the main change is the number of threes attempted.  The graphs make it seem like the teams three point percentage has gone up quite a bit, but truly it's just a small change.
+
+
+## 4 Pointer
+```{r, echo=FALSE, warning=FALSE}
+bucks_shots <- bucks_shots %>%  
+  mutate(
+    distance = sqrt(x_ft^2 + y_ft^2)
+  )    #This calculates how far each shot was from the basket using the Pythagorean theorem and stores that value in a new column called distance.
+
+bucks_shots <- bucks_shots %>%
+  mutate(
+    dist_bin = floor(distance)  
+  )  #This creates bins every foot of shot attempts to make it easier to calculate percentage and expected value.
+fg_by_distance <- bucks_shots %>%
+  group_by(dist_bin) %>%
+  summarise(
+    attempts = n(),
+    makes = sum(SHOT_MADE_FLAG == "1"),
+    pct = makes / attempts
+  ) #This finds the percentage of made shots at each distance by dividing the number of made field goals by the number of attempts in that distance bin.
+fg_by_distance <- fg_by_distance %>%
+  mutate(
+    ev_4pt = 4 * pct
+  ) #The final step, this takes the percentage of made field goals at each distance and multiplies it by the 4 to obtain the expected value of that shooting distance
+
+fg_by_distance[24:35, ] #Create the tibble and look for where expected value is around 1-1.15, excludes shots within the current three point line and farther than 34 feet to keep it reasonable.
+```
+  
+  *Based on the expected value of shots being taken from different distances, we would add a four point line somewhere between 25 and 26 feet from the basket.  There would be no corner four pointers because the arc would run into the sideline.  The reason I picked between 25 and 26 six feet is because their expected values per shot are 1.3 and 0.833 respectively.  If we were to add in the line we would want the expected value to be about 1-1.15 to keep consistency and make them worth shooting at different times, without making them so powerful or useless that they are overused or not taken at all.
+  
+  *One consequence of adding the line that I can think of, that's not necessarily data driven, is the players might become even more spaced out than they are now, which can lead to a slightly more boring game to watch.  A positive to adding the four point line is how it would change the end of games.  Instead of being limited to 3 points at a time, teams can now get four in the final seconds of the games, causing good chaos in crunch time.
+
+  
+  
+  
+  
+
+
